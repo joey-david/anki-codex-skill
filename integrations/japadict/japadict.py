@@ -3,6 +3,7 @@ import argparse
 import html
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -180,8 +181,18 @@ def close_anki_if_started(started_by_us: bool) -> None:
         )
 
 
-def format_anki_front(jp: str) -> str:
-    return f"<div class='japadict-front'>{html.escape(jp)}</div>"
+def format_anki_front(jp: str, kana: str) -> str:
+    parts = [f"<div class='japadict-front'>{html.escape(jp)}</div>"]
+    if kana and kana != jp:
+        parts.append(f"<div class='japadict-front-reading'>{html.escape(kana)}</div>")
+    return "".join(parts)
+
+
+def extract_anki_japadict_front(front_html: str) -> str:
+    match = re.search(r"<div[^>]*class=['\"][^'\"]*japadict-front[^'\"]*['\"][^>]*>(.*?)</div>", front_html or "", re.I | re.S)
+    if match:
+        return html.unescape(re.sub(r"<[^>]+>", " ", match.group(1))).strip()
+    return html.unescape(re.sub(r"<[^>]+>", " ", front_html or "")).strip()
 
 
 def format_anki_back(en: str, kana: str) -> str:
@@ -198,7 +209,7 @@ def build_anki_note(jp: str, en: str, kana: str):
         "deckName": ANKI_DECK,
         "modelName": ANKI_MODEL,
         "fields": {
-            "Front": format_anki_front(jp),
+            "Front": format_anki_front(jp, kana),
             "Back": format_anki_back(en, kana),
         },
         "tags": list(ANKI_TAGS),
@@ -208,6 +219,7 @@ def build_anki_note(jp: str, en: str, kana: str):
 
 def sync_entries_to_anki(entries):
     notes = [build_anki_note(jp, en, kana) for jp, en, kana in entries]
+    entries_by_jp = {jp: (jp, en, kana) for jp, en, kana in entries}
     started_anki = False
     try:
         if not notes:
@@ -216,6 +228,29 @@ def sync_entries_to_anki(entries):
         if error:
             return False, error
         anki_request("createDeck", deck=ANKI_DECK)
+        existing_note_ids = anki_request("findNotes", query=f'deck:"{ANKI_DECK}" tag:japadict')
+        existing_jp = set()
+        updated = 0
+        if existing_note_ids:
+            for info in anki_request("notesInfo", notes=existing_note_ids):
+                fields = info.get("fields", {})
+                front = fields.get("Front", {}).get("value", "")
+                jp = extract_anki_japadict_front(front)
+                if not jp or jp not in entries_by_jp:
+                    continue
+                existing_jp.add(jp)
+                _, en, kana = entries_by_jp[jp]
+                next_fields = {
+                    "Front": format_anki_front(jp, kana),
+                    "Back": format_anki_back(en, kana),
+                }
+                if any(fields.get(name, {}).get("value", "") != value for name, value in next_fields.items()):
+                    anki_request(
+                        "updateNoteFields",
+                        note={"id": info["noteId"], "fields": next_fields},
+                    )
+                    updated += 1
+        notes = [build_anki_note(jp, en, kana) for jp, en, kana in entries if jp not in existing_jp]
         can_add = anki_request("canAddNotes", notes=notes)
         if not isinstance(can_add, list) or len(can_add) != len(notes):
             return False, "AnkiConnect returned an unexpected duplicate-check response."
@@ -229,9 +264,9 @@ def sync_entries_to_anki(entries):
         if notes_to_add:
             return (
                 True,
-                f"Anki sync complete: added {len(notes_to_add)}, skipped {skipped}{sync_suffix}.",
+                f"Anki sync complete: added {len(notes_to_add)}, updated {updated}, skipped {skipped}{sync_suffix}.",
             )
-        return True, f"Anki sync complete: added 0, skipped {skipped}{sync_suffix}."
+        return True, f"Anki sync complete: added 0, updated {updated}, skipped {skipped}{sync_suffix}."
     except AnkiConnectError as exc:
         return False, str(exc)
     finally:
