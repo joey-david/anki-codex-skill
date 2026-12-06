@@ -1,12 +1,13 @@
-# anki-codex-skill
+<p align="center"><strong>anki-codex-skill</strong> is an AnkiConnect CLI and agent skill for creating atomic study cards and syncing them to AnkiWeb.</p>
 
-Tiny Codex + AnkiConnect bridge for making small, atomic study cards and syncing them to AnkiWeb.
+<p align="center">
+  <img src="assets/preview.png" alt="anki-codex-skill usage preview" width="80%" />
+</p>
 
-Includes:
-- a local Codex skill for creating/syncing cards
-- a `japadict` integration snapshot for bulk vocab sync
+## Quickstart
 
-Main files:
-- `skill/SKILL.md`
-- `skill/scripts/anki_connect.py`
-- `integrations/japadict/japadict.py`
+```sh
+python3 skill/scripts/anki_connect.py --help
+```
+
+Requires Anki Desktop running locally with the AnkiConnect add-on on `http://127.0.0.1:8765`.
